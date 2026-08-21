@@ -1,0 +1,516 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { 
+  Play, Pause, Mic, Square, Trash2, Send, CheckCircle2, 
+  AlertTriangle, Volume2, User, HelpCircle, ShieldAlert 
+} from 'lucide-react';
+import { uploadAudioClip, updateAnnotation } from '../firebase';
+
+export default function DetailPanel({ ticket, onReplySubmitted }) {
+  const [replyText, setReplyText] = useState('');
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingDuration, setRecordingDuration] = useState(0);
+  const [recordedBlob, setRecordedBlob] = useState(null);
+  const [recordedUrl, setRecordedUrl] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [recordingError, setRecordingError] = useState('');
+  
+  // Custom Audio Player State (Patient Message)
+  const [isPlayingPatient, setIsPlayingPatient] = useState(false);
+  const [patientProgress, setPatientProgress] = useState(0);
+  const [patientDuration, setPatientDuration] = useState(0);
+  const [patientCurrentTime, setPatientCurrentTime] = useState(0);
+  
+  // Custom Audio Player State (Doctor Recorded Preview)
+  const [isPlayingDoctor, setIsPlayingDoctor] = useState(false);
+  const [doctorProgress, setDoctorProgress] = useState(0);
+  const [doctorDuration, setDoctorDuration] = useState(0);
+  const [doctorCurrentTime, setDoctorCurrentTime] = useState(0);
+
+  // References
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const timerRef = useRef(null);
+  const patientAudioRef = useRef(null);
+  const doctorAudioRef = useRef(null);
+
+  // Reset fields when active ticket changes
+  useEffect(() => {
+    setReplyText(ticket?.doctorReply || '');
+    setRecordedBlob(null);
+    if (recordedUrl) {
+      URL.revokeObjectURL(recordedUrl);
+    }
+    setRecordedUrl(ticket?.doctorAudioUrl || '');
+    setIsRecording(false);
+    setRecordingDuration(0);
+    setRecordingError('');
+    setIsPlayingPatient(false);
+    setIsPlayingDoctor(false);
+    setPatientProgress(0);
+    setDoctorProgress(0);
+    
+    // Clear audio sources
+    if (patientAudioRef.current) patientAudioRef.current.load();
+    if (doctorAudioRef.current) doctorAudioRef.current.load();
+  }, [ticket]);
+
+  // Recording Timer
+  useEffect(() => {
+    if (isRecording) {
+      timerRef.current = setInterval(() => {
+        setRecordingDuration(prev => prev + 1);
+      }, 1000);
+    } else {
+      if (timerRef.current) clearInterval(timerRef.current);
+    }
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, [isRecording]);
+
+  if (!ticket) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#070a13]/40">
+        <HelpCircle className="w-16 h-16 text-slate-600 mb-4 animate-pulse" />
+        <h3 className="text-base font-semibold text-slate-400">No Consultation Item Selected</h3>
+        <p className="text-xs text-slate-500 max-w-sm mt-2">
+          Click an annotation marker in the 3D canvas or choose a ticket from the sidebar to review details.
+        </p>
+      </div>
+    );
+  }
+
+  const isPending = ticket.status === 'pending';
+
+  // ----------------------------------------
+  // PATIENT AUDIO CONTROLS
+  // ----------------------------------------
+  const togglePlayPatient = () => {
+    if (!ticket.audioUrl || !patientAudioRef.current) return;
+    
+    if (isPlayingPatient) {
+      patientAudioRef.current.pause();
+    } else {
+      // Pause doctor player if active
+      if (isPlayingDoctor && doctorAudioRef.current) {
+        doctorAudioRef.current.pause();
+      }
+      patientAudioRef.current.play().catch(err => console.error(err));
+    }
+  };
+
+  const handlePatientTimeUpdate = () => {
+    const audio = patientAudioRef.current;
+    if (!audio) return;
+    setPatientCurrentTime(audio.currentTime);
+    if (audio.duration) {
+      setPatientProgress((audio.currentTime / audio.duration) * 100);
+    }
+  };
+
+  const handlePatientLoadedMetadata = () => {
+    const audio = patientAudioRef.current;
+    if (audio && audio.duration) {
+      setPatientDuration(audio.duration);
+    }
+  };
+
+  const handlePatientAudioEnd = () => {
+    setIsPlayingPatient(false);
+    setPatientProgress(0);
+    setPatientCurrentTime(0);
+  };
+
+  const seekPatientAudio = (e) => {
+    const audio = patientAudioRef.current;
+    if (!audio || !audio.duration) return;
+    const seekTime = (e.target.value / 100) * audio.duration;
+    audio.currentTime = seekTime;
+    setPatientProgress(e.target.value);
+  };
+
+  // ----------------------------------------
+  // RECORDING FUNCTIONALITY
+  // ----------------------------------------
+  const startRecording = async () => {
+    audioChunksRef.current = [];
+    setRecordingError('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaRecorderRef.current = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+      
+      mediaRecorderRef.current.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          audioChunksRef.current.push(e.data);
+        }
+      };
+
+      mediaRecorderRef.current.onstop = () => {
+        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        const url = URL.createObjectURL(audioBlob);
+        setRecordedBlob(audioBlob);
+        setRecordedUrl(url);
+        
+        // Stop all tracks on the stream to release microphone
+        stream.getTracks().forEach(track => track.stop());
+      };
+
+      setRecordingDuration(0);
+      setIsRecording(true);
+      mediaRecorderRef.current.start();
+    } catch (err) {
+      console.error('Microphone access error:', err);
+      setRecordingError('Failed to access microphone. Please allow permissions.');
+    }
+  };
+
+  const stopRecording = () => {
+    if (mediaRecorderRef.current && isRecording) {
+      mediaRecorderRef.current.stop();
+      setIsRecording(false);
+    }
+  };
+
+  const deleteRecording = () => {
+    setRecordedBlob(null);
+    if (recordedUrl && !ticket.doctorAudioUrl) {
+      URL.revokeObjectURL(recordedUrl);
+      setRecordedUrl('');
+    }
+    setRecordingDuration(0);
+    setIsPlayingDoctor(false);
+    setDoctorProgress(0);
+  };
+
+  // ----------------------------------------
+  // DOCTOR PREVIEW AUDIO CONTROLS
+  // ----------------------------------------
+  const togglePlayDoctor = () => {
+    if (!recordedUrl || !doctorAudioRef.current) return;
+    
+    if (isPlayingDoctor) {
+      doctorAudioRef.current.pause();
+    } else {
+      if (isPlayingPatient && patientAudioRef.current) {
+        patientAudioRef.current.pause();
+      }
+      doctorAudioRef.current.play().catch(err => console.error(err));
+    }
+  };
+
+  const handleDoctorTimeUpdate = () => {
+    const audio = doctorAudioRef.current;
+    if (!audio) return;
+    setDoctorCurrentTime(audio.currentTime);
+    if (audio.duration) {
+      setDoctorProgress((audio.currentTime / audio.duration) * 100);
+    }
+  };
+
+  const handleDoctorLoadedMetadata = () => {
+    const audio = doctorAudioRef.current;
+    if (audio && audio.duration) {
+      setDoctorDuration(audio.duration);
+    }
+  };
+
+  const handleDoctorAudioEnd = () => {
+    setIsPlayingDoctor(false);
+    setDoctorProgress(0);
+    setDoctorCurrentTime(0);
+  };
+
+  const seekDoctorAudio = (e) => {
+    const audio = doctorAudioRef.current;
+    if (!audio || !audio.duration) return;
+    const seekTime = (e.target.value / 100) * audio.duration;
+    audio.currentTime = seekTime;
+    setDoctorProgress(e.target.value);
+  };
+
+  // ----------------------------------------
+  // SUBMIT REPLY
+  // ----------------------------------------
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!replyText.trim() && !recordedBlob) return;
+
+    setIsSubmitting(true);
+    try {
+      let finalAudioUrl = ticket.doctorAudioUrl || '';
+      
+      // If we have a new recording blob, upload it
+      if (recordedBlob) {
+        finalAudioUrl = await uploadAudioClip(recordedBlob, 'doctor');
+      }
+
+      await updateAnnotation(ticket.interaction_id, {
+        doctorReply: replyText,
+        doctorAudioUrl: finalAudioUrl,
+        status: 'answered'
+      });
+
+      if (onReplySubmitted) {
+        onReplySubmitted();
+      }
+    } catch (err) {
+      console.error("Failed to submit reply:", err);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Time Formatter
+  const formatTime = (secs) => {
+    if (isNaN(secs)) return '0:00';
+    const m = Math.floor(secs / 60);
+    const s = Math.floor(secs % 60);
+    return `${m}:${s < 10 ? '0' : ''}${s}`;
+  };
+
+  return (
+    <div className="flex-1 flex flex-col h-full bg-[#0d1426]/60 backdrop-blur-md overflow-y-auto">
+      {/* Header Info */}
+      <div className="p-6 border-b border-white/5 space-y-2">
+        <div className="flex justify-between items-center">
+          <span className="text-xs text-slate-500 font-mono tracking-wide uppercase">
+            ID: {ticket.interaction_id}
+          </span>
+          <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+            isPending ? 'bg-red-500/10 text-red-400 border border-red-500/20' : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+          }`}>
+            {ticket.status}
+          </span>
+        </div>
+        <h2 className="text-xl font-bold text-slate-100 flex items-center gap-2">
+          <User className="w-5 h-5 text-cyan-400" />
+          {ticket.patientId}
+        </h2>
+        <div className="flex items-center gap-2 text-xs text-slate-400">
+          <span>Component Node:</span>
+          <span className="font-semibold text-cyan-400 font-mono">{ticket.componentId}</span>
+        </div>
+      </div>
+
+      <div className="p-6 space-y-6 flex-1">
+        {/* Patient Query Details */}
+        <div className="space-y-3">
+          <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Patient Query</h3>
+          <div className="p-4 rounded-xl bg-slate-900/40 border border-white/5 space-y-4">
+            <p className="text-sm text-slate-300 leading-relaxed font-sans">
+              {ticket.noteText || <em className="text-slate-500">No text note provided.</em>}
+            </p>
+
+            {/* Patient Voice Message (If exists) */}
+            {ticket.audioUrl && (
+              <div className="space-y-2">
+                <div className="text-[10px] text-cyan-400/80 font-semibold flex items-center gap-1.5">
+                  <Volume2 className="w-3.5 h-3.5" /> Patient Voice Recording
+                </div>
+                
+                {/* Audio Ref */}
+                <audio 
+                  ref={patientAudioRef} 
+                  src={ticket.audioUrl} 
+                  onTimeUpdate={handlePatientTimeUpdate}
+                  onLoadedMetadata={handlePatientLoadedMetadata}
+                  onEnded={handlePatientAudioEnd}
+                  className="hidden" 
+                />
+
+                {/* Custom Styled Audio Player */}
+                <div className="flex items-center gap-3 bg-slate-950/60 p-2.5 rounded-lg border border-white/5">
+                  <button
+                    onClick={togglePlayPatient}
+                    className="w-8 h-8 flex items-center justify-center rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white shadow-md transition-colors"
+                  >
+                    {isPlayingPatient ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+                  </button>
+                  <div className="flex-1 flex flex-col gap-1">
+                    <input
+                      type="range"
+                      value={patientProgress}
+                      onChange={seekPatientAudio}
+                      className="w-full h-1"
+                    />
+                    <div className="flex justify-between text-[10px] text-slate-500 font-mono">
+                      <span>{formatTime(patientCurrentTime)}</span>
+                      <span>{formatTime(patientDuration)}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Doctor Consultation Answer Form */}
+        <form onSubmit={handleSubmit} className="space-y-4 pt-4 border-t border-white/5">
+          <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+            {isPending ? "Formulate Response" : "Consultation Reply Record"}
+          </h3>
+
+          <div className="space-y-3">
+            {/* Text Area */}
+            <textarea
+              value={replyText}
+              onChange={(e) => setReplyText(e.target.value)}
+              disabled={!isPending || isSubmitting}
+              placeholder="Enter clinical assessment, prescription suggestions, or follow-up directions..."
+              rows={4}
+              className="w-full p-4 rounded-xl bg-slate-900/60 border border-white/10 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 disabled:opacity-60 disabled:cursor-not-allowed transition-colors text-sm"
+            />
+
+            {/* Doctor Voice Recording Interface */}
+            {isPending ? (
+              <div className="space-y-3 p-4 rounded-xl bg-slate-950/40 border border-white/5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-slate-400 font-medium">Voice Consultation Reply</span>
+                  
+                  {isRecording && (
+                    <span className="flex items-center gap-1 text-xs text-red-500 font-semibold animate-pulse">
+                      <span className="w-2 h-2 rounded-full bg-red-500 glow-red" />
+                      Recording: {formatTime(recordingDuration)}
+                    </span>
+                  )}
+                </div>
+
+                {recordingError && (
+                  <div className="flex items-center gap-1.5 text-xs text-red-400 bg-red-950/20 p-2 rounded-lg border border-red-500/10">
+                    <ShieldAlert className="w-4 h-4" />
+                    <span>{recordingError}</span>
+                  </div>
+                )}
+
+                {/* Recorder Control Buttons */}
+                <div className="flex items-center gap-3">
+                  {!isRecording && !recordedUrl && (
+                    <button
+                      type="button"
+                      onClick={startRecording}
+                      disabled={isSubmitting}
+                      className="flex items-center gap-2 px-4 py-2 rounded-lg bg-red-600/10 hover:bg-red-600/20 border border-red-500/20 text-red-400 text-xs font-bold transition-all"
+                    >
+                      <Mic className="w-4 h-4" /> Record Voice Response
+                    </button>
+                  )}
+
+                  {isRecording && (
+                    <button
+                      type="button"
+                      onClick={stopRecording}
+                      className="flex items-center gap-2 px-4 py-2 rounded-lg bg-red-600 text-white text-xs font-bold transition-all glow-red"
+                    >
+                      <Square className="w-4 h-4" /> Stop Recording
+                    </button>
+                  )}
+
+                  {recordedUrl && (
+                    <div className="flex-1 flex items-center gap-3">
+                      <audio 
+                        ref={doctorAudioRef} 
+                        src={recordedUrl} 
+                        onTimeUpdate={handleDoctorTimeUpdate}
+                        onLoadedMetadata={handleDoctorLoadedMetadata}
+                        onEnded={handleDoctorAudioEnd}
+                        className="hidden" 
+                      />
+                      <button
+                        type="button"
+                        onClick={togglePlayDoctor}
+                        className="w-8 h-8 flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition-colors"
+                      >
+                        {isPlayingDoctor ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+                      </button>
+                      <div className="flex-1 flex flex-col gap-0.5">
+                        <input
+                          type="range"
+                          value={doctorProgress}
+                          onChange={seekDoctorAudio}
+                          className="w-full h-1"
+                        />
+                        <div className="flex justify-between text-[9px] text-slate-500 font-mono">
+                          <span>{formatTime(doctorCurrentTime)}</span>
+                          <span>{formatTime(doctorDuration)}</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={deleteRecording}
+                        className="p-2 rounded-lg bg-slate-900 border border-white/5 text-red-400 hover:bg-red-500/10 hover:border-red-500/20 transition-all"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              // Reply display for Answered items
+              ticket.doctorAudioUrl && (
+                <div className="space-y-2">
+                  <div className="text-[10px] text-emerald-400 font-semibold flex items-center gap-1.5">
+                    <Volume2 className="w-3.5 h-3.5" /> Doctor Voice Response
+                  </div>
+                  <audio 
+                    ref={doctorAudioRef} 
+                    src={ticket.doctorAudioUrl} 
+                    onTimeUpdate={handleDoctorTimeUpdate}
+                    onLoadedMetadata={handleDoctorLoadedMetadata}
+                    onEnded={handleDoctorAudioEnd}
+                    className="hidden" 
+                  />
+                  <div className="flex items-center gap-3 bg-slate-950/40 p-2.5 rounded-lg border border-white/5">
+                    <button
+                      type="button"
+                      onClick={togglePlayDoctor}
+                      className="w-8 h-8 flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition-colors"
+                    >
+                      {isPlayingDoctor ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+                    </button>
+                    <div className="flex-1 flex flex-col gap-1">
+                      <input
+                        type="range"
+                        value={doctorProgress}
+                        onChange={seekDoctorAudio}
+                        className="w-full h-1"
+                      />
+                      <div className="flex justify-between text-[10px] text-slate-500 font-mono">
+                        <span>{formatTime(doctorCurrentTime)}</span>
+                        <span>{formatTime(doctorDuration)}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )
+            )}
+          </div>
+
+          {/* Action Button */}
+          {isPending ? (
+            <button
+              type="submit"
+              disabled={(!replyText.trim() && !recordedBlob) || isSubmitting}
+              className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-sm shadow-lg glow-cyan disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+            >
+              {isSubmitting ? (
+                <>
+                  <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  Saving Consultation...
+                </>
+              ) : (
+                <>
+                  <Send className="w-4 h-4" /> Submit Reply Assessment
+                </>
+              )}
+            </button>
+          ) : (
+            <div className="flex items-center justify-center gap-2 p-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-sm font-semibold rounded-xl select-none">
+              <CheckCircle2 className="w-5 h-5" /> Consultation Session Finalized
+            </div>
+          )}
+        </form>
+      </div>
+    </div>
+  );
+}
