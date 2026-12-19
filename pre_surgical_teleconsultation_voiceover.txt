@@ -1,0 +1,126 @@
+﻿================================================================================
+PRE-SURGICAL 3D TELECONSULTATION — CLINICAL DEMONSTRATION SCRIPT
+Speaker: Dr. Sterling (Surgical Oncology / Hepatobiliary Surgery)
+Target Audience: Clinicians, Surgeons, Hospital Leadership & Medical Students
+Total Estimated Runtime: ~2 Minutes 30 Seconds
+================================================================================
+
+--- PRE-RECORDING SETUP (Perform once before hitting record) ---
+1. Open the web interface.
+2. In the bottom-right simulator panel, submit Elena Rostova (Pre-Op #202):
+   - Anatomical Target: Gallbladder
+   - Description: "Hello Dr. Sterling, I have sharp pressure around my gallbladder that radiates toward the stomach after meals. Looking at this 3D model, has the inflammation attached to the stomach lining? Will this affect the laparoscopic approach?"
+   - Click "Draw on Organ", draw a contour loop over the gallbladder, wait for "ROI Captured", click "Inject Patient Query".
+3. Press ESC to return to the full anatomical overview.
+4. Elena’s case is now waiting in your queue with the "Needs Assessment" badge.
+5. Start your voiceover recording!
+
+================================================================================
+SCENE 1: CLINICAL CONTEXT & PATIENT UNDERSTANDING
+[Estimated Duration: ~20 seconds | 0:00 - 0:20]
+[Visual: Smoothly orbiting around the patient's 3D abdominal CT reconstruction]
+
+VOICEOVER:
+"Welcome to our pre-surgical 3D teleconsultation platform.
+
+Before major abdominal operations, helping patients truly understand their
+diagnosis, their anatomy, and the planned surgery is one of our greatest
+clinical challenges.
+
+Traditionally, patients struggle to interpret flat 2D CT scans. With this
+platform, we convert the patient’s own pre-operative imaging into a shared,
+interactive 3D anatomical twin—allowing patients to voice their concerns from
+home, while enabling our surgical team to clearly explain the operative plan."
+
+[Pause 2 seconds]
+
+================================================================================
+SCENE 2: TRIAGING AN INCOMING PRE-OP INQUIRY (ELENA ROSTOVA)
+[Estimated Duration: ~25 seconds | 0:20 - 0:45]
+[Visual: Click Elena Rostova's card in the left queue -> Camera auto-frames gallbladder -> Play audio note]
+
+VOICEOVER:
+"In our clinical dashboard, pre-operative patient queries are triaged alongside
+their imaging.
+
+Here, Elena Rostova—scheduled for a laparoscopic cholecystectomy—has reached
+out regarding persistent pain after meals. Selecting her case immediately
+centers our view on her gallbladder and gastric bed.
+
+We can listen to her voice recording and inspect the exact tissue area she is
+asking about, allowing us to evaluate her symptoms against potential inflammatory
+adhesions before we step into the operating room."
+
+[Pause 2 seconds]
+
+================================================================================
+SCENE 3: PATIENT CONSULTATION FROM HOME (MARCUS VANCE)
+[Estimated Duration: ~35 seconds | 0:45 - 1:20]
+[Visual: Press ESC -> Open Simulator -> Marcus Vance (#201) -> Hepatic Tumor ->
+         Click Draw on Organ -> Circle tumor -> ROI Captured -> Inject Query ->
+         Show Marcus's card appear live in the queue]
+
+VOICEOVER:
+"Now, let’s look at how a patient initiates a consultation from home using their
+XR headset.
+
+Marcus Vance is preparing for an upcoming liver resection. Reviewing his 3D
+anatomy, he is understandably concerned about how close his tumor sits to the
+central liver blood vessels.
+
+Using intuitive hand gestures, Marcus circles the tumor on his 3D model and
+records his question regarding planned surgical margins. The moment he submits,
+his case arrives directly in our clinic queue with his exact spatial markings
+and voice inquiry attached."
+
+[Pause 2 seconds]
+
+================================================================================
+SCENE 4: SURGICAL INTAKE & ANATOMICAL ASSESSMENT
+[Estimated Duration: ~20 seconds | 1:20 - 1:40]
+[Visual: Click Marcus Vance's card -> Camera smoothly flies in and frames the tumor from the exterior]
+
+VOICEOVER:
+"Opening Marcus’s case instantly positions our perspective to look directly at
+his marked area of concern.
+
+We listen to his question and inspect the tumor's relationship to the surrounding
+vascular tree. Here in Segment IV, we can thoroughly evaluate clearance from the
+retrohepatic vena cava and confirm that a complete, safe oncological resection
+is achievable."
+
+[Pause 2 seconds]
+
+================================================================================
+SCENE 5: DELIVERING THE 3D SURGICAL MARGIN DIRECTIVE
+[Estimated Duration: ~30 seconds | 1:40 - 2:10]
+[Visual: Click 3D Annotate -> Surgical Margin (Blue) -> Draw 1.5 cm margin line around tumor ->
+         Type clinical response -> Click Submit Clinical Reply]
+
+VOICEOVER:
+"To provide Marcus with clear visual reassurance, we switch to our 3D surgical
+annotation tool and select the Surgical Margin preset.
+
+Directly on his liver model, we delineate the planned 1.5-centimeter safe
+resection boundary in blue. We then dictate our clinical directive, reassuring
+Marcus that the central vessels are protected and confirming our operative plan.
+
+Submitting this assessment sends our marked 3D surgical plan straight back to
+his headset."
+
+[Pause 2 seconds]
+
+================================================================================
+SCENE 6: CLINICAL VALUE & INFORMED CONSENT
+[Estimated Duration: ~20 seconds | 2:10 - 2:30]
+[Visual: Card updates to Reviewed (green) -> Press ESC to reset view -> Show card management]
+
+VOICEOVER:
+"Once submitted, the case is marked as reviewed, and we can reset our view to
+the full anatomy with a single key press.
+
+By replacing confusing 2D scan discussions with interactive, shared 3D
+consultations, we significantly alleviate pre-operative anxiety, ensure genuine
+informed consent, and establish stronger trust between surgeon and patient
+well before the day of surgery."
+================================================================================

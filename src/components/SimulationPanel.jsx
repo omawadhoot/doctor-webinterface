@@ -1,130 +1,164 @@
-import React, { useState } from 'react';
-import { Play, PlusCircle, Mic, Terminal, ChevronDown, ChevronUp } from 'lucide-react';
+﻿import React, { useState } from 'react';
+import { PlusCircle, Mic, Terminal, ChevronDown, ChevronUp, Pencil, CheckCircle2, X } from 'lucide-react';
 import { createAnnotation } from '../firebase';
 
-export default function SimulationPanel() {
+export default function SimulationPanel({ onStartPatientAnnotate, pendingPatientAnnotation, onPatientQueryInjected }) {
   const [isOpen, setIsOpen] = useState(false);
   const [patientName, setPatientName] = useState('Jane Jenkins');
-  const [segment, setSegment] = useState('Middle_Segment');
-  const [text, setText] = useState('Feeling a dull pressure in this vertebral segment during lateral rotation.');
+  const [segment, setSegment] = useState('liver');
+  const [text, setText] = useState('Feeling a dull pressure in this region during lateral rotation.');
   const [hasVoice, setHasVoice] = useState(true);
   const [isSimulating, setIsSimulating] = useState(false);
 
-  // Tiny silent sound WAV data url
   const MOCK_AUDIO_BASE64 = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+  const handleAnnotate = () => {
+    if (typeof onStartPatientAnnotate === 'function') {
+      onStartPatientAnnotate(segment);
+    }
+  };
 
   const handleSimulate = async (e) => {
     e.preventDefault();
     if (!patientName.trim()) return;
-
     setIsSimulating(true);
-    
-    // Generate semi-random coordinate offset within bounds of the mesh segment cube (mesh size is 1.0x0.55x1.0)
-    // We constrain the points to be on or near the surfaces of the cube
-    const coordinates = {
-      x: (Math.random() - 0.5) * 0.8, // -0.4 to 0.4
-      y: (Math.random() - 0.5) * 0.4, // -0.2 to 0.2
-      z: 0.51 * (Math.random() > 0.5 ? 1 : -1) // place exactly on front/back face for better visual placement
-    };
-
     try {
-      await createAnnotation({
+      const annotationPayload = {
         patientId: patientName,
         componentId: segment,
-        coordinates: coordinates,
         noteText: text,
         audioUrl: hasVoice ? MOCK_AUDIO_BASE64 : "",
         doctorReply: "",
         doctorAudioUrl: "",
-        status: "pending"
-      });
-
-      // Clear input text or cycle names
-      const names = ['Emma Watson', 'James Carter', 'Sophia Lopez', 'William Davis'];
+        status: "pending",
+      };
+      if (pendingPatientAnnotation) {
+        annotationPayload.contourPoints = pendingPatientAnnotation.contourPoints ?? null;
+        annotationPayload.faceIndices   = pendingPatientAnnotation.faceIndices   ?? null;
+        annotationPayload.anchorPoint   = pendingPatientAnnotation.anchorPoint   ?? null;
+        if (pendingPatientAnnotation.organName) {
+          annotationPayload.componentId = pendingPatientAnnotation.organName;
+        }
+      } else {
+        annotationPayload.contourPoints = null;
+        annotationPayload.faceIndices   = null;
+        annotationPayload.anchorPoint   = null;
+      }
+      await createAnnotation(annotationPayload);
+      if (typeof onPatientQueryInjected === 'function') {
+        onPatientQueryInjected();
+      }
+      const names = ['Emma Watson', 'James Carter', 'Sophia Lopez', 'William Davis', 'Aiden Park', 'Fatima Malik'];
       setPatientName(names[Math.floor(Math.random() * names.length)]);
-      setText('New simulated spatial query relative to ' + segment.replace('_', ' ') + '.');
-    } catch (e) {
-      console.error("Simulation error:", e);
+      setText('New patient query regarding the ' + segment + ' region.');
+    } catch (err) {
+      console.error("Simulation error:", err);
     } finally {
       setIsSimulating(false);
     }
   };
 
+  const faceCount = pendingPatientAnnotation?.faceIndices?.length ?? 0;
+
   return (
-    <div className="absolute bottom-5 right-5 z-20 w-80 glass-panel rounded-xl shadow-2xl border border-white/10 select-none overflow-hidden transition-all">
-      {/* Header Bar */}
-      <div 
-        onClick={() => setIsOpen(!isOpen)} 
-        className="p-3 bg-slate-900/60 flex justify-between items-center cursor-pointer hover:bg-slate-900/80 transition-colors border-b border-white/5"
+    <div className="absolute bottom-5 right-5 z-20 w-80 bg-[#141822] rounded-xl shadow-xl border border-[#252b3b] select-none overflow-hidden transition-all">
+      <div
+        onClick={() => setIsOpen(!isOpen)}
+        className="p-3 bg-[#1a1f2c] flex justify-between items-center cursor-pointer hover:bg-[#202535] transition-colors border-b border-[#252b3b]"
       >
-        <span className="text-xs font-bold text-cyan-400 flex items-center gap-1.5 font-mono">
-          <Terminal className="w-3.5 h-3.5" /> Quest 3 Patient Emulator
+        <span className="text-xs font-semibold text-blue-400 flex items-center gap-1.5 font-mono">
+          <Terminal className="w-3.5 h-3.5" /> Patient XR Client Simulator
         </span>
         {isOpen ? <ChevronDown className="w-4 h-4 text-slate-400" /> : <ChevronUp className="w-4 h-4 text-slate-400" />}
       </div>
 
-      {/* Form Content */}
       {isOpen && (
-        <form onSubmit={handleSimulate} className="p-4 space-y-3.5 text-left animate-fade-in">
-          {/* Patient Selector */}
+        <form onSubmit={handleSimulate} className="p-4 space-y-3 text-left">
           <div className="space-y-1">
-            <label className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Patient Name</label>
-            <input 
-              type="text" 
-              value={patientName} 
+            <label className="text-[10px] text-slate-400 font-bold uppercase tracking-wider font-mono">Patient Identifier</label>
+            <input
+              type="text"
+              value={patientName}
               onChange={e => setPatientName(e.target.value)}
               placeholder="e.g. Jane Doe"
-              className="w-full bg-slate-950/60 border border-white/10 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
+              className="w-full bg-[#1a1f2c] border border-[#262d3e] rounded px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-blue-500"
             />
           </div>
 
-          {/* Segment Selector */}
           <div className="space-y-1">
-            <label className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Spatial Segment ID</label>
+            <label className="text-[10px] text-slate-400 font-bold uppercase tracking-wider font-mono">Anatomical Target</label>
             <select
               value={segment}
               onChange={e => setSegment(e.target.value)}
-              className="w-full bg-slate-950/60 border border-white/10 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
+              className="w-full bg-[#1a1f2c] border border-[#262d3e] rounded px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-blue-500"
             >
-              <option value="Top_Segment">Top Segment (L3 Spine Mock)</option>
-              <option value="Middle_Segment">Middle Segment (L4 Spine Mock)</option>
-              <option value="Bottom_Segment">Bottom Segment (L5 Spine Mock)</option>
+              <option value="liver">Liver (Hepatic)</option>
+              <option value="hepatictumor">Hepatic Tumor</option>
+              <option value="stomach">Stomach (Gastric)</option>
+              <option value="gallbladder">Gallbladder</option>
             </select>
           </div>
 
-          {/* Note Input */}
+          <div className="space-y-1.5">
+            <label className="text-[10px] text-slate-400 font-bold uppercase tracking-wider font-mono">Spatial Annotation</label>
+            {pendingPatientAnnotation ? (
+              <div className="flex items-center gap-2 px-2.5 py-2 bg-emerald-500/10 border border-emerald-500/30 rounded-lg">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                <span className="text-xs text-emerald-400 font-medium flex-1">
+                  ROI Captured &mdash; {faceCount} face{faceCount !== 1 ? 's' : ''} on {pendingPatientAnnotation.organName ?? segment}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => typeof onPatientQueryInjected === 'function' && onPatientQueryInjected()}
+                  title="Discard annotation"
+                  className="text-slate-400 hover:text-rose-400 transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={handleAnnotate}
+                disabled={!onStartPatientAnnotate}
+                className="w-full flex items-center justify-center gap-1.5 py-2 px-3 bg-[#1a1f2c] border border-[#262d3e] hover:border-blue-500 hover:bg-[#1d2540] text-blue-400 font-semibold rounded text-xs transition-all active:scale-[0.98] disabled:opacity-40"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                Draw on Organ
+              </button>
+            )}
+          </div>
+
           <div className="space-y-1">
-            <label className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Query Note</label>
+            <label className="text-[10px] text-slate-400 font-bold uppercase tracking-wider font-mono">Patient Query Description</label>
             <textarea
               value={text}
               onChange={e => setText(e.target.value)}
               rows={2}
               placeholder="Add patient query note..."
-              className="w-full bg-slate-950/60 border border-white/10 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
+              className="w-full bg-[#1a1f2c] border border-[#262d3e] rounded px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-blue-500"
             />
           </div>
 
-          {/* Voice Clip Toggle */}
-          <div className="flex items-center justify-between py-1 border-t border-b border-white/5">
-            <span className="text-xs text-slate-400 flex items-center gap-1">
-              <Mic className="w-3.5 h-3.5 text-cyan-400" /> Include Voice Clip
+          <div className="flex items-center justify-between py-1 border-t border-b border-[#252b3b]">
+            <span className="text-xs text-slate-400 flex items-center gap-1.5">
+              <Mic className="w-3.5 h-3.5 text-blue-400" /> Attach Voice Clip
             </span>
             <input
               type="checkbox"
               checked={hasVoice}
               onChange={e => setHasVoice(e.target.checked)}
-              className="w-4 h-4 accent-cyan-500 cursor-pointer"
+              className="w-4 h-4 accent-blue-600 cursor-pointer"
             />
           </div>
 
-          {/* Action Button */}
           <button
             type="submit"
             disabled={isSimulating || !patientName.trim()}
-            className="w-full flex items-center justify-center gap-1.5 py-2 px-3 bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-semibold rounded text-xs transition-all shadow-md active:scale-[0.98] disabled:opacity-50"
+            className="w-full flex items-center justify-center gap-1.5 py-2 px-3 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded text-xs transition-all shadow-sm active:scale-[0.98] disabled:opacity-40"
           >
-            <PlusCircle className="w-4 h-4" /> 
-            {isSimulating ? 'Sending...' : 'Inject Spatial Annotation'}
+            <PlusCircle className="w-4 h-4" />
+            {isSimulating ? 'Dispatching...' : 'Inject Patient Query'}
           </button>
         </form>
       )}

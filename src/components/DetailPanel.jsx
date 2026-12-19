@@ -1,11 +1,29 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   Play, Pause, Mic, Square, Trash2, Send, CheckCircle2, 
-  AlertTriangle, Volume2, User, HelpCircle, ShieldAlert 
+  AlertTriangle, Volume2, User, HelpCircle, ShieldAlert, Edit3 
 } from 'lucide-react';
-import { uploadAudioClip, updateAnnotation } from '../firebase';
+import { uploadAudioClip, updateAnnotation, createAnnotation } from '../firebase';
 
-export default function DetailPanel({ ticket, onReplySubmitted }) {
+export default function DetailPanel({ 
+  ticket, 
+  onReplySubmitted, 
+  activeDoctorROI, 
+  onClearActiveDoctorROI,
+  onDeleteDoctorResponse,
+  inputFocusTrigger = 0 
+}) {
+  const currentTicket = ticket || (activeDoctorROI ? {
+    interaction_id: "new-clinical-roi",
+    patientId: "Doctor Clinical Directive",
+    componentId: activeDoctorROI.organNames || activeDoctorROI.organName,
+    status: "pending",
+    noteText: `Doctor-delineated region of interest on ${activeDoctorROI.organNames || activeDoctorROI.organName}. Formulate recommendations or surgical margin response below.`,
+    audioUrl: "",
+    doctorReply: "",
+    doctorAudioUrl: ""
+  } : null);
+
   const [replyText, setReplyText] = useState('');
   const [isRecording, setIsRecording] = useState(false);
   const [recordingDuration, setRecordingDuration] = useState(0);
@@ -13,6 +31,14 @@ export default function DetailPanel({ ticket, onReplySubmitted }) {
   const [recordedUrl, setRecordedUrl] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [recordingError, setRecordingError] = useState('');
+  const textareaRef = useRef(null);
+
+  useEffect(() => {
+    if (inputFocusTrigger > 0 && textareaRef.current) {
+      textareaRef.current.focus();
+      textareaRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [inputFocusTrigger]);
   
   // Custom Audio Player State (Patient Message)
   const [isPlayingPatient, setIsPlayingPatient] = useState(false);
@@ -33,7 +59,7 @@ export default function DetailPanel({ ticket, onReplySubmitted }) {
   const patientAudioRef = useRef(null);
   const doctorAudioRef = useRef(null);
 
-  // Reset fields when active ticket changes
+  // Reset fields when active ticket or activeDoctorROI changes
   useEffect(() => {
     setReplyText(ticket?.doctorReply || '');
     setRecordedBlob(null);
@@ -52,7 +78,7 @@ export default function DetailPanel({ ticket, onReplySubmitted }) {
     // Clear audio sources
     if (patientAudioRef.current) patientAudioRef.current.load();
     if (doctorAudioRef.current) doctorAudioRef.current.load();
-  }, [ticket]);
+  }, [ticket, activeDoctorROI]);
 
   // Recording Timer
   useEffect(() => {
@@ -68,34 +94,69 @@ export default function DetailPanel({ ticket, onReplySubmitted }) {
     };
   }, [isRecording]);
 
-  if (!ticket) {
+  if (!ticket && !activeDoctorROI) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center p-8 text-center bg-[#070a13]/40">
         <HelpCircle className="w-16 h-16 text-slate-600 mb-4 animate-pulse" />
         <h3 className="text-base font-semibold text-slate-400">No Consultation Item Selected</h3>
         <p className="text-xs text-slate-500 max-w-sm mt-2">
-          Click an annotation marker in the 3D canvas or choose a ticket from the sidebar to review details.
+          Click an annotation marker in the 3D canvas, draw a closed loop ROI, or choose a ticket from the sidebar to review details.
         </p>
       </div>
     );
   }
 
-  const isPending = ticket.status === 'pending';
+  const activeItem = ticket || currentTicket;
+  const isPending = activeItem.status === 'pending';
 
   // ----------------------------------------
-  // PATIENT AUDIO CONTROLS
+  // PATIENT AUDIO CONTROLS (SPEECH SYNTHESIS & AUDIO)
   // ----------------------------------------
   const togglePlayPatient = () => {
-    if (!ticket.audioUrl || !patientAudioRef.current) return;
-    
+    if (!activeItem || !activeItem.noteText) return;
+
     if (isPlayingPatient) {
-      patientAudioRef.current.pause();
-    } else {
-      // Pause doctor player if active
-      if (isPlayingDoctor && doctorAudioRef.current) {
-        doctorAudioRef.current.pause();
+      if ('speechSynthesis' in window && window.speechSynthesis.speaking) {
+        window.speechSynthesis.cancel();
       }
-      patientAudioRef.current.play().catch(err => console.error(err));
+      if (patientAudioRef.current) {
+        patientAudioRef.current.pause();
+      }
+      setIsPlayingPatient(false);
+      return;
+    }
+
+    // Instant English Web Speech API Synthesis
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(activeItem.noteText);
+      utterance.lang = 'en-US';
+      utterance.rate = 0.90;
+      utterance.pitch = 1.0;
+
+      const voices = window.speechSynthesis.getVoices();
+      const englishVoices = voices.filter(v => v.lang.startsWith('en-') || v.lang === 'en');
+      
+      const preferredVoice = englishVoices.find(v => 
+        v.name.includes('Natural') || 
+        v.name.includes('Online') || 
+        v.name.includes('Google') || 
+        v.name.includes('Jenny') || 
+        v.name.includes('Aria') || 
+        v.name.includes('Samantha') ||
+        v.name.includes('Guy')
+      ) || englishVoices.find(v => !v.name.includes('Desktop')) || englishVoices[0];
+
+      if (preferredVoice) utterance.voice = preferredVoice;
+
+      utterance.onstart = () => setIsPlayingPatient(true);
+      utterance.onend = () => {
+        setIsPlayingPatient(false);
+        setPatientProgress(0);
+        setPatientCurrentTime(0);
+      };
+      utterance.onerror = () => setIsPlayingPatient(false);
+      window.speechSynthesis.speak(utterance);
     }
   };
 
@@ -173,7 +234,7 @@ export default function DetailPanel({ ticket, onReplySubmitted }) {
 
   const deleteRecording = () => {
     setRecordedBlob(null);
-    if (recordedUrl && !ticket.doctorAudioUrl) {
+    if (recordedUrl && !activeItem.doctorAudioUrl) {
       URL.revokeObjectURL(recordedUrl);
       setRecordedUrl('');
     }
@@ -237,18 +298,40 @@ export default function DetailPanel({ ticket, onReplySubmitted }) {
 
     setIsSubmitting(true);
     try {
-      let finalAudioUrl = ticket.doctorAudioUrl || '';
+      let finalAudioUrl = activeItem.doctorAudioUrl || '';
       
       // If we have a new recording blob, upload it
       if (recordedBlob) {
         finalAudioUrl = await uploadAudioClip(recordedBlob, 'doctor');
       }
 
-      await updateAnnotation(ticket.interaction_id, {
-        doctorReply: replyText,
-        doctorAudioUrl: finalAudioUrl,
-        status: 'answered'
-      });
+      if (ticket) {
+        const updatePayload = {
+          doctorReply: replyText,
+          doctorAudioUrl: finalAudioUrl,
+          status: 'answered'
+        };
+        if (activeDoctorROI && activeDoctorROI.contourPoints) {
+          updatePayload.doctorContourPoints = activeDoctorROI.contourPoints;
+        }
+        if (activeDoctorROI && activeDoctorROI.faceIndices) {
+          updatePayload.doctorFaceIndices = activeDoctorROI.faceIndices;
+        }
+        await updateAnnotation(ticket.interaction_id, updatePayload);
+      } else if (activeDoctorROI) {
+        await createAnnotation({
+          patientId: "Doctor Directive",
+          mesh_reference: "AbdominalRoot.glb",
+          componentId: activeDoctorROI.organName,
+          contourPoints: activeDoctorROI.contourPoints,
+          faceIndices: activeDoctorROI.faceIndices || [],
+          markType: activeDoctorROI.markLabel || "Margin",
+          noteText: `Doctor Clinical Directive on ${activeDoctorROI.organName}`,
+          doctorReply: replyText,
+          doctorAudioUrl: finalAudioUrl,
+          status: 'answered',
+        });
+      }
 
       if (onReplySubmitted) {
         onReplySubmitted();
@@ -269,60 +352,99 @@ export default function DetailPanel({ ticket, onReplySubmitted }) {
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-[#0d1426]/60 backdrop-blur-md overflow-y-auto">
+    <div className="flex-1 flex flex-col h-full bg-[#141822] overflow-y-auto">
+      {/* Active Closed Loop ROI Banner */}
+      {activeDoctorROI && (
+        <div className="m-4 mb-0 p-3.5 rounded-xl border border-blue-500/30 bg-blue-950/20 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-blue-600/15 border border-blue-500/30 flex items-center justify-center text-blue-400">
+              <Edit3 className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-mono tracking-widest text-blue-400 uppercase font-bold">
+                  {ticket ? '3D Annotation Attached to Response' : 'Closed Loop ROI'}
+                </span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 font-medium">
+                  {activeDoctorROI.markLabel || 'ROI'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-200 font-semibold mt-0.5">
+                Delineated on {activeDoctorROI.organName?.toUpperCase()}
+                {activeDoctorROI.faceIndices?.length > 0 && (
+                  <span className="text-slate-400 font-normal ml-1.5 font-mono text-[11px]">
+                    ({activeDoctorROI.faceIndices.length} faces acquired)
+                  </span>
+                )}
+              </p>
+            </div>
+          </div>
+          {onClearActiveDoctorROI && (
+            <button
+              onClick={onClearActiveDoctorROI}
+              className="text-xs text-slate-400 hover:text-white px-2 py-1 rounded hover:bg-white/10 transition-colors"
+              title="Clear active ROI"
+            >
+              &times;
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Header Info */}
-      <div className="p-6 border-b border-white/5 space-y-2">
+      <div className="p-5 border-b border-[#252b3b] space-y-2">
         <div className="flex justify-between items-center">
           <span className="text-xs text-slate-500 font-mono tracking-wide uppercase">
-            ID: {ticket.interaction_id}
+            CASE: {activeItem.interaction_id}
           </span>
           <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-            isPending ? 'bg-red-500/10 text-red-400 border border-red-500/20' : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+            isPending ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20' : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
           }`}>
-            {ticket.status}
+            {isPending ? 'Pending Assessment' : 'Completed'}
           </span>
         </div>
-        <h2 className="text-xl font-bold text-slate-100 flex items-center gap-2">
-          <User className="w-5 h-5 text-cyan-400" />
-          {ticket.patientId}
+        <h2 className="text-lg font-bold text-slate-100 flex items-center gap-2">
+          <User className="w-4 h-4 text-blue-400" />
+          {activeItem.patientId}
         </h2>
         <div className="flex items-center gap-2 text-xs text-slate-400">
-          <span>Component Node:</span>
-          <span className="font-semibold text-cyan-400 font-mono">{ticket.componentId}</span>
+          <span>Target Anatomy:</span>
+          <span className="font-semibold text-slate-200 font-mono uppercase bg-[#1a1f2c] px-2 py-0.5 rounded border border-[#262d3e]">
+            {activeItem.componentId}
+          </span>
         </div>
       </div>
 
-      <div className="p-6 space-y-6 flex-1">
-        {/* Patient Query Details */}
-        <div className="space-y-3">
-          <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Patient Query</h3>
-          <div className="p-4 rounded-xl bg-slate-900/40 border border-white/5 space-y-4">
-            <p className="text-sm text-slate-300 leading-relaxed font-sans">
-              {ticket.noteText || <em className="text-slate-500">No text note provided.</em>}
+      <div className="p-5 space-y-5 flex-1">
+        {/* Inquiry / Delineation Details */}
+        <div className="space-y-2.5">
+          <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider font-mono">
+            {ticket ? "Patient Clinical Inquiry" : "Doctor Spatial Delineation"}
+          </h3>
+          <div className="p-4 rounded-xl bg-[#1a1f2c] border border-[#262d3e] space-y-3.5">
+            <p className="text-sm text-slate-200 leading-relaxed font-sans">
+              {ticket 
+                ? (activeItem.noteText || <em className="text-slate-500">No text note recorded.</em>)
+                : `Closed loop region delineated on ${activeDoctorROI?.organName?.toUpperCase()}. Formulate surgical recommendation, margin assessment, or follow-up directive below.`
+              }
             </p>
 
-            {/* Patient Voice Message (If exists) */}
-            {ticket.audioUrl && (
+            {/* Patient Voice Query & Audio Player (only if patient ticket with audio exists) */}
+            {ticket && activeItem.audioUrl && (
               <div className="space-y-2">
-                <div className="text-[10px] text-cyan-400/80 font-semibold flex items-center gap-1.5">
-                  <Volume2 className="w-3.5 h-3.5" /> Patient Voice Recording
+                <div className="flex justify-between items-center text-[10px] text-blue-400 font-semibold">
+                  <span className="flex items-center gap-1.5">
+                    <Volume2 className="w-3.5 h-3.5 text-blue-400" /> Patient Voice Recording
+                  </span>
                 </div>
                 
-                {/* Audio Ref */}
-                <audio 
-                  ref={patientAudioRef} 
-                  src={ticket.audioUrl} 
-                  onTimeUpdate={handlePatientTimeUpdate}
-                  onLoadedMetadata={handlePatientLoadedMetadata}
-                  onEnded={handlePatientAudioEnd}
-                  className="hidden" 
-                />
-
                 {/* Custom Styled Audio Player */}
-                <div className="flex items-center gap-3 bg-slate-950/60 p-2.5 rounded-lg border border-white/5">
+                <div className="flex items-center gap-3 bg-[#141822] p-2.5 rounded-lg border border-[#262d3e]">
                   <button
+                    type="button"
                     onClick={togglePlayPatient}
-                    className="w-8 h-8 flex items-center justify-center rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white shadow-md transition-colors"
+                    className="w-8 h-8 flex items-center justify-center rounded-lg bg-blue-600 hover:bg-blue-500 text-white shadow-sm transition-colors cursor-pointer active:scale-95"
+                    title="Play/Pause Patient Audio Query"
                   >
                     {isPlayingPatient ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
                   </button>
@@ -331,52 +453,62 @@ export default function DetailPanel({ ticket, onReplySubmitted }) {
                       type="range"
                       value={patientProgress}
                       onChange={seekPatientAudio}
-                      className="w-full h-1"
+                      className="w-full h-1 cursor-pointer"
                     />
-                    <div className="flex justify-between text-[10px] text-slate-500 font-mono">
+                    <div className="flex justify-between text-[10px] text-slate-400 font-mono">
                       <span>{formatTime(patientCurrentTime)}</span>
                       <span>{formatTime(patientDuration)}</span>
                     </div>
                   </div>
                 </div>
+
+                <audio 
+                  ref={patientAudioRef} 
+                  src={activeItem.audioUrl} 
+                  onTimeUpdate={handlePatientTimeUpdate}
+                  onLoadedMetadata={handlePatientLoadedMetadata}
+                  onEnded={handlePatientAudioEnd}
+                  className="hidden" 
+                />
               </div>
             )}
           </div>
         </div>
 
         {/* Doctor Consultation Answer Form */}
-        <form onSubmit={handleSubmit} className="space-y-4 pt-4 border-t border-white/5">
-          <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-            {isPending ? "Formulate Response" : "Consultation Reply Record"}
+        <form onSubmit={handleSubmit} className="space-y-4 pt-3 border-t border-[#252b3b]">
+          <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider font-mono">
+            {isPending ? "Formulate Clinical Assessment" : "Consultation Reply Record"}
           </h3>
 
           <div className="space-y-3">
             {/* Text Area */}
             <textarea
+              ref={textareaRef}
               value={replyText}
               onChange={(e) => setReplyText(e.target.value)}
               disabled={!isPending || isSubmitting}
-              placeholder="Enter clinical assessment, prescription suggestions, or follow-up directions..."
+              placeholder="Enter surgical recommendation, prescription directive, or teleconsultation notes..."
               rows={4}
-              className="w-full p-4 rounded-xl bg-slate-900/60 border border-white/10 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500 disabled:opacity-60 disabled:cursor-not-allowed transition-colors text-sm"
+              className="w-full p-3.5 rounded-xl bg-[#1a1f2c] border border-[#262d3e] text-slate-100 placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 disabled:opacity-60 disabled:cursor-not-allowed transition-colors text-sm"
             />
 
             {/* Doctor Voice Recording Interface */}
             {isPending ? (
-              <div className="space-y-3 p-4 rounded-xl bg-slate-950/40 border border-white/5">
+              <div className="space-y-3 p-3.5 rounded-xl bg-[#181d28] border border-[#252b3b]">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-slate-400 font-medium">Voice Consultation Reply</span>
+                  <span className="text-xs text-slate-300 font-medium">Attending Audio Assessment</span>
                   
                   {isRecording && (
-                    <span className="flex items-center gap-1 text-xs text-red-500 font-semibold animate-pulse">
-                      <span className="w-2 h-2 rounded-full bg-red-500 glow-red" />
+                    <span className="flex items-center gap-1.5 text-xs text-rose-400 font-semibold font-mono">
+                      <span className="w-2 h-2 rounded-full bg-rose-500" />
                       Recording: {formatTime(recordingDuration)}
                     </span>
                   )}
                 </div>
 
                 {recordingError && (
-                  <div className="flex items-center gap-1.5 text-xs text-red-400 bg-red-950/20 p-2 rounded-lg border border-red-500/10">
+                  <div className="flex items-center gap-1.5 text-xs text-rose-400 bg-rose-950/20 p-2 rounded-lg border border-rose-500/20">
                     <ShieldAlert className="w-4 h-4" />
                     <span>{recordingError}</span>
                   </div>
@@ -389,9 +521,9 @@ export default function DetailPanel({ ticket, onReplySubmitted }) {
                       type="button"
                       onClick={startRecording}
                       disabled={isSubmitting}
-                      className="flex items-center gap-2 px-4 py-2 rounded-lg bg-red-600/10 hover:bg-red-600/20 border border-red-500/20 text-red-400 text-xs font-bold transition-all"
+                      className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-blue-600/10 hover:bg-blue-600/20 border border-blue-500/30 text-blue-400 text-xs font-semibold transition-all"
                     >
-                      <Mic className="w-4 h-4" /> Record Voice Response
+                      <Mic className="w-3.5 h-3.5" /> Record Voice Assessment
                     </button>
                   )}
 
@@ -399,9 +531,9 @@ export default function DetailPanel({ ticket, onReplySubmitted }) {
                     <button
                       type="button"
                       onClick={stopRecording}
-                      className="flex items-center gap-2 px-4 py-2 rounded-lg bg-red-600 text-white text-xs font-bold transition-all glow-red"
+                      className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-all"
                     >
-                      <Square className="w-4 h-4" /> Stop Recording
+                      <Square className="w-3.5 h-3.5" /> Complete Recording
                     </button>
                   )}
 
@@ -418,7 +550,7 @@ export default function DetailPanel({ ticket, onReplySubmitted }) {
                       <button
                         type="button"
                         onClick={togglePlayDoctor}
-                        className="w-8 h-8 flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition-colors"
+                        className="w-8 h-8 flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition-colors"
                       >
                         {isPlayingDoctor ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
                       </button>
@@ -429,7 +561,7 @@ export default function DetailPanel({ ticket, onReplySubmitted }) {
                           onChange={seekDoctorAudio}
                           className="w-full h-1"
                         />
-                        <div className="flex justify-between text-[9px] text-slate-500 font-mono">
+                        <div className="flex justify-between text-[9px] text-slate-400 font-mono">
                           <span>{formatTime(doctorCurrentTime)}</span>
                           <span>{formatTime(doctorDuration)}</span>
                         </div>
@@ -437,9 +569,10 @@ export default function DetailPanel({ ticket, onReplySubmitted }) {
                       <button
                         type="button"
                         onClick={deleteRecording}
-                        className="p-2 rounded-lg bg-slate-900 border border-white/5 text-red-400 hover:bg-red-500/10 hover:border-red-500/20 transition-all"
+                        className="p-2 rounded-lg bg-[#141822] border border-[#252b3b] text-slate-400 hover:text-rose-400 transition-all"
+                        title="Delete recording"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   )}
@@ -447,24 +580,24 @@ export default function DetailPanel({ ticket, onReplySubmitted }) {
               </div>
             ) : (
               // Reply display for Answered items
-              ticket.doctorAudioUrl && (
+              activeItem.doctorAudioUrl && (
                 <div className="space-y-2">
                   <div className="text-[10px] text-emerald-400 font-semibold flex items-center gap-1.5">
-                    <Volume2 className="w-3.5 h-3.5" /> Doctor Voice Response
+                    <Volume2 className="w-3.5 h-3.5" /> Doctor Voice Directive
                   </div>
                   <audio 
                     ref={doctorAudioRef} 
-                    src={ticket.doctorAudioUrl} 
+                    src={activeItem.doctorAudioUrl} 
                     onTimeUpdate={handleDoctorTimeUpdate}
                     onLoadedMetadata={handleDoctorLoadedMetadata}
                     onEnded={handleDoctorAudioEnd}
                     className="hidden" 
                   />
-                  <div className="flex items-center gap-3 bg-slate-950/40 p-2.5 rounded-lg border border-white/5">
+                  <div className="flex items-center gap-3 bg-[#1a1f2c] p-2.5 rounded-lg border border-[#262d3e]">
                     <button
                       type="button"
                       onClick={togglePlayDoctor}
-                      className="w-8 h-8 flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition-colors"
+                      className="w-8 h-8 flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition-colors"
                     >
                       {isPlayingDoctor ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
                     </button>
@@ -475,7 +608,7 @@ export default function DetailPanel({ ticket, onReplySubmitted }) {
                         onChange={seekDoctorAudio}
                         className="w-full h-1"
                       />
-                      <div className="flex justify-between text-[10px] text-slate-500 font-mono">
+                      <div className="flex justify-between text-[10px] text-slate-400 font-mono">
                         <span>{formatTime(doctorCurrentTime)}</span>
                         <span>{formatTime(doctorDuration)}</span>
                       </div>
@@ -491,22 +624,34 @@ export default function DetailPanel({ ticket, onReplySubmitted }) {
             <button
               type="submit"
               disabled={(!replyText.trim() && !recordedBlob) || isSubmitting}
-              className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-sm shadow-lg glow-cyan disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+              className="w-full flex items-center justify-center gap-2 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs shadow-sm disabled:opacity-40 disabled:cursor-not-allowed transition-all"
             >
               {isSubmitting ? (
                 <>
-                  <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  Saving Consultation...
+                  <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  Persisting Directive...
                 </>
               ) : (
                 <>
-                  <Send className="w-4 h-4" /> Submit Reply Assessment
+                  <Send className="w-3.5 h-3.5" /> Submit Clinical Directive
                 </>
               )}
             </button>
           ) : (
-            <div className="flex items-center justify-center gap-2 p-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-sm font-semibold rounded-xl select-none">
-              <CheckCircle2 className="w-5 h-5" /> Consultation Session Finalized
+            <div className="space-y-2">
+              <div className="flex items-center justify-center gap-2 p-2.5 bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-semibold rounded-lg select-none">
+                <CheckCircle2 className="w-4 h-4" /> Case Assessment Completed
+              </div>
+              {onDeleteDoctorResponse && (
+                <button
+                  type="button"
+                  onClick={() => onDeleteDoctorResponse(activeItem)}
+                  disabled={isSubmitting}
+                  className="w-full flex items-center justify-center gap-2 py-2 rounded-lg bg-rose-600/10 hover:bg-rose-600/20 border border-rose-500/30 text-rose-400 hover:text-rose-300 font-semibold text-xs transition-all cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Delete Doctor's Response & Remove Annotations
+                </button>
+              )}
             </div>
           )}
         </form>
